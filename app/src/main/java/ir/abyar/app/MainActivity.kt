@@ -6,8 +6,6 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -26,7 +24,13 @@ import org.json.JSONObject
 import java.text.NumberFormat
 import java.util.Locale
 
-data class Resident(val name: String, val floor: String, val phone: String)
+data class Resident(
+    val name: String,
+    val floor: String,
+    val phone: String,
+    val people: Int = 1
+)
+
 data class Share(val resident: Resident, val amount: Long)
 
 class MainActivity : ComponentActivity() {
@@ -40,33 +44,58 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun AbyarApp() {
     val context = LocalContext.current
-    val prefs = remember { context.getSharedPreferences("abyar_data", 0) }
+    val prefs = remember {
+        context.getSharedPreferences("abyar_data", 0)
+    }
+
     fun loadResidents(): List<Resident> {
-        val arr = runCatching { JSONArray(prefs.getString("residents", "[]")) }.getOrNull() ?: JSONArray()
+        val arr = runCatching {
+            JSONArray(prefs.getString("residents", "[]"))
+        }.getOrNull() ?: JSONArray()
+
         return (0 until arr.length()).mapNotNull { i ->
             runCatching {
                 val o = arr.getJSONObject(i)
-                Resident(o.optString("name"), o.optString("floor"), o.optString("phone"))
+                Resident(
+                    o.optString("name"),
+                    o.optString("floor"),
+                    o.optString("phone"),
+                    o.optInt("people", 1).coerceAtLeast(1)
+                )
             }.getOrNull()
         }
     }
+
     var residents by remember { mutableStateOf(loadResidents()) }
     var name by remember { mutableStateOf("") }
     var floor by remember { mutableStateOf("") }
     var phone by remember { mutableStateOf("") }
+    var peopleText by remember { mutableStateOf("1") }
     var billText by remember { mutableStateOf("") }
     var shares by remember { mutableStateOf<List<Share>>(emptyList()) }
-    var billAmount by remember { mutableLongStateOf(0L) }
-    var status by remember { mutableStateOf("اطلاعات ساکنان را ثبت کنید؛ سپس مبلغ قبض را وارد کنید.") }
+    var perPersonAmount by remember { mutableLongStateOf(0L) }
+    var status by remember {
+        mutableStateOf("اطلاعات واحدها را ثبت کنید؛ سپس هزینه هر نفر را وارد کنید.")
+    }
 
     fun saveResidents(list: List<Resident>) {
         val arr = JSONArray()
         list.forEach { r ->
-            arr.put(JSONObject().put("name", r.name).put("floor", r.floor).put("phone", r.phone))
+            arr.put(
+                JSONObject()
+                    .put("name", r.name)
+                    .put("floor", r.floor)
+                    .put("phone", r.phone)
+                    .put("people", r.people)
+            )
         }
         prefs.edit().putString("residents", arr.toString()).apply()
     }
-    fun money(value: Long): String = NumberFormat.getNumberInstance(Locale("fa", "IR")).format(value) + " تومان"
+
+    fun money(value: Long): String {
+        return NumberFormat.getNumberInstance(Locale("fa", "IR"))
+            .format(value) + " تومان"
+    }
 
     MaterialTheme(
         colorScheme = lightColorScheme(
@@ -79,7 +108,9 @@ fun AbyarApp() {
         Scaffold(
             topBar = {
                 CenterAlignedTopAppBar(
-                    title = { Text("آب‌یار", fontWeight = FontWeight.Bold) },
+                    title = {
+                        Text("آب‌یار", fontWeight = FontWeight.Bold)
+                    },
                     colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
                         containerColor = androidx.compose.ui.graphics.Color(0xFF07545D),
                         titleContentColor = androidx.compose.ui.graphics.Color.White
@@ -87,126 +118,352 @@ fun AbyarApp() {
                 )
             }
         ) { padding ->
+
             Column(
-                Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
+                Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color(0xFFE2F3F1))) {
-                    Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                        Text("مدیریت و تقسیم قبض آب", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                        Text("تقسیم هزینه بر اساس تعداد نفرات؛ اطلاعات روی همین گوشی ذخیره می‌شود.", style = MaterialTheme.typography.bodyMedium)
+
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = androidx.compose.ui.graphics.Color(0xFFE2F3F1)
+                    )
+                ) {
+                    Column(
+                        Modifier.fillMaxWidth().padding(16.dp)
+                    ) {
+                        Text(
+                            "مدیریت و تقسیم قبض آب",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            "هزینه هر واحد بر اساس تعداد ساکنان محاسبه می‌شود."
+                        )
                     }
                 }
 
-                Text("۱. ثبت ساکنان", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                OutlinedTextField(name, { name = it }, label = { Text("نام و نام خانوادگی") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                OutlinedTextField(floor, { floor = it }, label = { Text("طبقه / واحد") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                OutlinedTextField(phone, { phone = it }, label = { Text("شماره موبایل با کد کشور") }, modifier = Modifier.fillMaxWidth(), singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone))
+                Text(
+                    "۱. ثبت اطلاعات واحد",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("نام و نام خانوادگی سرپرست") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true
+                )
+
+                OutlinedTextField(
+                    value = floor,
+                    onValueChange = { floor = it },
+                    label = { Text("طبقه / شماره واحد") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true
+                )
+
+                OutlinedTextField(
+                    value = phone,
+                    onValueChange = { phone = it },
+                    label = { Text("شماره موبایل با کد کشور") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Phone
+                    )
+                )
+
+                OutlinedTextField(
+                    value = peopleText,
+                    onValueChange = {
+                        peopleText = it.filter(Char::isDigit)
+                    },
+                    label = { Text("تعداد افراد ساکن در واحد") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Number
+                    )
+                )
+
                 Button(
                     onClick = {
-                        if (name.isBlank() || floor.isBlank() || phone.isBlank()) status = "لطفاً هر سه مشخصات ساکن را وارد کنید."
-                        else {
-                            val updated = residents + Resident(name.trim(), floor.trim(), phone.trim())
+                        val people = peopleText.toIntOrNull()
+
+                        if (
+                            name.isBlank() ||
+                            floor.isBlank() ||
+                            phone.isBlank() ||
+                            people == null ||
+                            people <= 0
+                        ) {
+                            status = "لطفاً تمام اطلاعات را صحیح وارد کنید."
+                        } else {
+                            val updated = residents + Resident(
+                                name.trim(),
+                                floor.trim(),
+                                phone.trim(),
+                                people
+                            )
+
                             residents = updated
                             saveResidents(updated)
-                            name = ""; floor = ""; phone = ""
-                            status = "ساکن با موفقیت ذخیره شد."
+
+                            name = ""
+                            floor = ""
+                            phone = ""
+                            peopleText = "1"
+                            shares = emptyList()
+
+                            status = "واحد با موفقیت ثبت شد."
                         }
                     },
                     modifier = Modifier.fillMaxWidth()
-                ) { Text("افزودن ساکن") }
+                ) {
+                    Text("افزودن واحد")
+                }
 
                 if (residents.isNotEmpty()) {
-                    Text("فهرست ساکنان (${residents.size} نفر)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(
+                        "فهرست واحدها (${residents.size} واحد)",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+
                     residents.forEachIndexed { index, r ->
                         Card {
-                            Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                Modifier.fillMaxWidth().padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Column(Modifier.weight(1f)) {
-                                    Text(r.name, fontWeight = FontWeight.SemiBold)
-                                    Text("طبقه/واحد ${r.floor} • ${r.phone}", style = MaterialTheme.typography.bodySmall)
+                                    Text(
+                                        r.name,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        "طبقه ${r.floor} • ${r.people} نفر",
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                    Text(
+                                        r.phone,
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
                                 }
-                                TextButton(onClick = {
-                                    residents = residents.toMutableList().also { it.removeAt(index) }
-                                    saveResidents(residents)
-                                    shares = emptyList()
-                                }) { Text("حذف") }
+
+                                TextButton(
+                                    onClick = {
+                                        val updated = residents.toMutableList()
+                                        updated.removeAt(index)
+                                        residents = updated
+                                        saveResidents(updated)
+                                        shares = emptyList()
+                                    }
+                                ) {
+                                    Text("حذف")
+                                }
                             }
                         }
                     }
                 }
 
                 HorizontalDivider()
-                Text("۲. ثبت مبلغ قبض و محاسبه", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                OutlinedTextField(
-                    value = billText, onValueChange = { billText = it.filter(Char::isDigit) },
-                    label = { Text("مبلغ کل قبض (تومان)") }, modifier = Modifier.fillMaxWidth(),
-                    singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+
+                Text(
+                    "۲. محاسبه هزینه آب",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
                 )
+
+                OutlinedTextField(
+                    value = billText,
+                    onValueChange = {
+                        billText = it.filter(Char::isDigit)
+                    },
+                    label = {
+                        Text("هزینه به‌ازای هر نفر (تومان)")
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Number
+                    )
+                )
+
                 Button(
                     onClick = {
                         val amount = billText.toLongOrNull()
+
                         when {
-                            residents.isEmpty() -> status = "ابتدا حداقل یک ساکن ثبت کنید."
-                            amount == null || amount <= 0 -> status = "مبلغ قبض معتبر وارد کنید."
+                            residents.isEmpty() -> {
+                                status = "ابتدا واحدها را ثبت کنید."
+                            }
+
+                            amount == null || amount <= 0 -> {
+                                status = "هزینه هر نفر را صحیح وارد کنید."
+                            }
+
+                            residents.any {
+                                it.people.toLong() > Long.MAX_VALUE / amount
+                            } -> {
+                                status = "مبلغ واردشده بیش از حد مجاز است."
+                            }
+
                             else -> {
-                                // تقسیم دقیق: باقیمانده یک‌تومانی بین نفرات اول توزیع می‌شود تا جمع سهم‌ها برابر قبض بماند.
-                                val base = amount / residents.size
-                                val remainder = amount % residents.size
-                                shares = residents.mapIndexed { i, r -> Share(r, base + if (i < remainder) 1 else 0) }
-                                billAmount = amount
-                                status = "محاسبه انجام شد؛ جمع سهم‌ها دقیقاً برابر مبلغ قبض است."
+                                shares = residents.map { r ->
+                                    Share(
+                                        r,
+                                        amount * r.people.toLong()
+                                    )
+                                }
+
+                                perPersonAmount = amount
+                                status = "محاسبه با موفقیت انجام شد."
                             }
                         }
                     },
                     modifier = Modifier.fillMaxWidth()
-                ) { Text("محاسبه سهم همه ساکنان") }
+                ) {
+                    Text("محاسبه سهم واحدها")
+                }
 
                 if (shares.isNotEmpty()) {
-                    Card(shape = RoundedCornerShape(18.dp)) {
-                        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("نتیجه تقسیم قبض", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                            Text("مبلغ کل: ${money(billAmount)}")
-                            Text("تعداد افراد: ${shares.size}")
+                    Card(
+                        shape = RoundedCornerShape(18.dp)
+                    ) {
+                        Column(
+                            Modifier.fillMaxWidth().padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                "نتیجه محاسبات",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+
+                            Text(
+                                "هزینه هر نفر: ${money(perPersonAmount)}"
+                            )
+
+                            Text(
+                                "تعداد کل ساکنان: ${shares.sumOf { it.resident.people }}"
+                            )
+
                             HorizontalDivider()
+
                             shares.forEach { s ->
-                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Column(Modifier.weight(1f)) {
-                                            Text(s.resident.name, fontWeight = FontWeight.SemiBold)
-                                            Text("طبقه/واحد ${s.resident.floor}", style = MaterialTheme.typography.bodySmall)
+
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        s.resident.name,
+                                        fontWeight = FontWeight.Bold
+                                    )
+
+                                    Text("طبقه / واحد: ${s.resident.floor}")
+                                    Text("تعداد ساکنان: ${s.resident.people} نفر")
+                                    Text("هزینه هر نفر: ${money(perPersonAmount)}")
+
+                                    Text(
+                                        "مبلغ کل این واحد: ${money(s.amount)}",
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.Bold
+                                    )
+
+                                    val msg =
+                                        "سلام و وقت بخیر ${s.resident.name} عزیز 🌷\n" +
+                                        "اطلاع‌رسانی سهم قبض آب\n" +
+                                        "طبقه / واحد: ${s.resident.floor}\n" +
+                                        "تعداد ساکنان: ${s.resident.people} نفر\n" +
+                                        "هزینه هر نفر: ${money(perPersonAmount)}\n" +
+                                        "مبلغ کل سهم واحد شما: ${money(s.amount)}\n" +
+                                        "لطفاً در صورت امکان نسبت به پرداخت آن اقدام فرمایید.\n" +
+                                        "با سپاس از همکاری شما."
+
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                val number = s.resident.phone
+                                                    .filter {
+                                                        it.isDigit() || it == '+'
+                                                    }
+
+                                                val intent = Intent(
+                                                    Intent.ACTION_SENDTO,
+                                                    Uri.parse("smsto:$number")
+                                                ).putExtra("sms_body", msg)
+
+                                                runCatching {
+                                                    context.startActivity(intent)
+                                                }.onFailure {
+                                                    status = "برنامه پیامک در دسترس نیست."
+                                                }
+                                            },
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text("پیامک")
                                         }
-                                        Text(money(s.amount), fontWeight = FontWeight.Bold)
-                                    }
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+
                                         OutlinedButton(
                                             onClick = {
-                                                val msg = "سلام و وقت بخیر ${s.resident.name} عزیز 🌷\nسهم شما از قبض آب این دوره مبلغ ${s.amount} تومان است. لطفاً در صورت امکان نسبت به پرداخت آن اقدام فرمایید. با سپاس از همکاری شما."
-                                                val number = s.resident.phone.filter { it.isDigit() || it == '+' }
-                                                val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$number")).putExtra("sms_body", msg)
-                                                runCatching { context.startActivity(intent) }.onFailure { status = "برنامه پیامک در دسترس نیست." }
+                                                val digits = s.resident.phone
+                                                    .filter(Char::isDigit)
+
+                                                val uri = Uri.parse(
+                                                    "https://wa.me/$digits?text=" +
+                                                        Uri.encode(msg)
+                                                )
+
+                                                runCatching {
+                                                    context.startActivity(
+                                                        Intent(Intent.ACTION_VIEW, uri)
+                                                    )
+                                                }.onFailure {
+                                                    status = "ارسال واتساپ ممکن نیست."
+                                                }
                                             },
                                             modifier = Modifier.weight(1f)
-                                        ) { Text("پیامک") }
-                                        OutlinedButton(
-                                            onClick = {
-                                                val msg = "سلام و وقت بخیر ${s.resident.name} عزیز 🌷\nسهم شما از قبض آب این دوره مبلغ ${s.amount} تومان است. لطفاً در صورت امکان نسبت به پرداخت آن اقدام فرمایید. با سپاس از همکاری شما."
-                                                val digits = s.resident.phone.filter(Char::isDigit)
-                                                val uri = Uri.parse("https://wa.me/$digits?text=" + Uri.encode(msg))
-                                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
-                                                    .onFailure { status = "برای ارسال از واتساپ، نصب بودن واتساپ و معتبر بودن شماره را بررسی کنید." }
-                                            },
-                                            modifier = Modifier.weight(1f)
-                                        ) { Text("واتساپ") }
+                                        ) {
+                                            Text("واتساپ")
+                                        }
                                     }
                                 }
+
                                 HorizontalDivider()
                             }
-                            Text("جمع سهم‌ها: ${money(shares.sumOf { it.amount })}", fontWeight = FontWeight.Bold)
+
+                            Text(
+                                "جمع کل هزینه‌ها: ${money(shares.sumOf { it.amount })}",
+                                fontWeight = FontWeight.Bold
+                            )
                         }
                     }
                 }
-                Text(status, color = MaterialTheme.colorScheme.primary, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
-                Text("نسخه آزمایشی ۱.۰ • پیام‌ها پیش از ارسال در برنامه پیامک یا واتساپ قابل بررسی‌اند.", style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+
+                Text(
+                    status,
+                    color = MaterialTheme.colorScheme.primary,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Text(
+                    "نسخه آب‌یار • اطلاعات روی همین گوشی ذخیره می‌شود.",
+                    style = MaterialTheme.typography.bodySmall,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
     }
